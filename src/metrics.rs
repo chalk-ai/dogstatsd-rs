@@ -1,11 +1,12 @@
 use chrono::{DateTime, Utc};
 
-pub fn format_for_send<M, I, S>(
+pub fn write_for_send<M, I, S>(
     in_metric: &M,
     in_namespace: &str,
     tags: I,
     default_tags: &[u8],
-) -> Vec<u8>
+    buf: &mut Vec<u8>,
+)
 where
     M: Metric,
     I: IntoIterator<Item = S>,
@@ -17,7 +18,6 @@ where
     } else {
         ""
     };
-    let mut buf = Vec::with_capacity(metric.len() + namespace.len());
 
     if !namespace.is_empty() {
         buf.extend_from_slice(namespace.as_bytes());
@@ -51,7 +51,21 @@ where
 
         buf.extend_from_slice(default_tags);
     }
+}
 
+pub fn format_for_send<M, I, S>(
+    in_metric: &M,
+    in_namespace: &str,
+    tags: I,
+    default_tags: &[u8],
+) -> Vec<u8>
+where
+    M: Metric,
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let mut buf = Vec::with_capacity(128);
+    write_for_send(in_metric, in_namespace, tags, default_tags, &mut buf);
     buf
 }
 
@@ -583,6 +597,38 @@ mod tests {
     }
 
     #[test]
+    fn test_write_for_send_appends_to_existing_buffer() {
+        let mut buf = Vec::from(&b"existing|"[..]);
+        write_for_send(
+            &CountMetric::Incr("foo", 1),
+            "namespace",
+            &["tag:1"],
+            &String::default().into_bytes(),
+            &mut buf,
+        );
+        assert_eq!(&b"existing|namespace.foo:1|c|#tag:1"[..], &buf[..]);
+    }
+
+    #[test]
+    fn test_write_for_send_empty_buffer_matches_format() {
+        let mut buf = Vec::new();
+        write_for_send(
+            &CountMetric::Incr("foo", 1),
+            "namespace",
+            &["tag:1", "tag:2"],
+            &String::from("defaultag:3").into_bytes(),
+            &mut buf,
+        );
+        let expected = format_for_send(
+            &CountMetric::Incr("foo", 1),
+            "namespace",
+            &["tag:1", "tag:2"],
+            &String::from("defaultag:3").into_bytes(),
+        );
+        assert_eq!(expected, buf);
+    }
+
+    #[test]
     fn test_count_incr_metric() {
         let metric = CountMetric::Incr("incr".into(), 1);
 
@@ -785,6 +831,23 @@ mod bench {
                 "foo",
                 &["bar", "baz"],
                 &String::default().into_bytes(),
+            );
+        })
+    }
+
+    #[bench]
+    fn bench_write_for_send_reuse(b: &mut Bencher) {
+        let metric = NullMetric;
+        let mut buf = Vec::with_capacity(128);
+
+        b.iter(|| {
+            buf.clear();
+            write_for_send(
+                &metric,
+                "foo",
+                &["bar", "baz"],
+                &String::default().into_bytes(),
+                &mut buf,
             );
         })
     }

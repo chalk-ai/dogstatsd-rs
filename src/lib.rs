@@ -1151,9 +1151,7 @@ mod batch_processor {
         loop {
             match rx.recv() {
                 Ok(Message::Data(data)) => {
-                    for ch in data {
-                        buffer.push(ch);
-                    }
+                    buffer.extend_from_slice(&data);
                     buffer.push(b'\n');
 
                     let current_time = SystemTime::now();
